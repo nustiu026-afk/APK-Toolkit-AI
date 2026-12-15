@@ -12,7 +12,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -23,8 +22,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.MessageDigest
 import java.util.zip.ZipFile
+import org.json.JSONObject
+
+private const val AI_SERVER_URL =
+    "https://script.google.com/macros/s/AKfycbyNcxayeEX1JRbrv5Q6l3lol05BEe_-ZaWp5uPh0AAUV-pUwqLJu3IShNCWt86mCT49/exec"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,6 +62,7 @@ private fun ToolkitScreen() {
     var command by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Selectează un APK pentru analiză.") }
     var report by remember { mutableStateOf<ApkReport?>(null) }
+    var aiAnswer by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
     val logs = remember {
@@ -99,7 +106,10 @@ private fun ToolkitScreen() {
                     val file = withContext(Dispatchers.IO) {
                         val folder = File(context.filesDir, "imports")
                         folder.mkdirs()
-                        val target = File(folder, "imported_${System.currentTimeMillis()}.apk")
+                        val target = File(
+                            folder,
+                            "imported_${System.currentTimeMillis()}.apk"
+                        )
                         context.contentResolver.openInputStream(uri).use { input ->
                             requireNotNull(input) { "Nu pot citi fișierul." }
                             FileOutputStream(target).use { output ->
@@ -108,6 +118,7 @@ private fun ToolkitScreen() {
                         }
                         target
                     }
+
                     selectedName = name
                     savedPath = file.absolutePath
                     report = null
@@ -130,14 +141,17 @@ private fun ToolkitScreen() {
                     title = {
                         Column {
                             Text("APK TOOLKIT AI", fontWeight = FontWeight.Bold)
-                            Text("Analiză APK • versiunea 0.2")
+                            Text("Analiză APK • versiunea 0.3")
                         }
                     }
                 )
             }
         ) { padding ->
             LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
@@ -147,6 +161,7 @@ private fun ToolkitScreen() {
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text("APK Manager", style = MaterialTheme.typography.titleLarge)
+
                             Button(
                                 onClick = {
                                     picker.launch(
@@ -187,6 +202,7 @@ private fun ToolkitScreen() {
 
                 if (report != null) {
                     val r = report!!
+
                     item {
                         Card {
                             Column(
@@ -210,8 +226,13 @@ private fun ToolkitScreen() {
                                 Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text("Permisiuni (${r.permissions.size})", fontWeight = FontWeight.Bold)
-                                if (r.permissions.isEmpty()) Text("Nu au fost găsite permisiuni.")
+                                Text(
+                                    "Permisiuni (${r.permissions.size})",
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (r.permissions.isEmpty()) {
+                                    Text("Nu au fost găsite permisiuni.")
+                                }
                                 r.permissions.forEach { Text("• $it") }
                             }
                         }
@@ -240,40 +261,62 @@ private fun ToolkitScreen() {
                             Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Asistent AI", style = MaterialTheme.typography.titleLarge)
+                            Text("Asistent AI Gemini", style = MaterialTheme.typography.titleLarge)
+
                             OutlinedTextField(
                                 value = command,
                                 onValueChange = { command = it },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("Scrie o comandă în română") }
                             )
+
                             Button(
                                 onClick = {
-                                    val c = command.trim().lowercase()
-                                    if (c.isBlank()) return@Button
+                                    val userCommand = command.trim()
+                                    if (userCommand.isBlank()) return@Button
 
-                                    logs.add("Comandă: $c")
-
-                                    if (
-                                        c.contains("analize") ||
-                                        c.contains("scaneaz") ||
-                                        c.contains("verific") ||
-                                        c.contains("raport")
-                                    ) {
-                                        analyze()
-                                    } else {
-                                        status = "Comandă recunoscută, dar funcția nu este încă implementată."
-                                        logs.add(status)
-                                    }
                                     command = ""
+                                    aiAnswer = ""
+                                    logs.add("Comandă trimisă către Gemini.")
+
+                                    scope.launch {
+                                        busy = true
+                                        status = "Conectare la Gemini..."
+                                        try {
+                                            val answer = withContext(Dispatchers.IO) {
+                                                askAiServer(userCommand)
+                                            }
+                                            aiAnswer = answer
+                                            status = "Gemini a răspuns."
+                                            logs.add("Răspuns Gemini primit.")
+                                        } catch (e: Exception) {
+                                            status = "Eroare AI: ${e.message}"
+                                            logs.add(status)
+                                        } finally {
+                                            busy = false
+                                        }
+                                    }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = !busy
                             ) {
-                                Text("Execută comanda")
+                                Text("EXECUTĂ COMANDA")
                             }
+
+                            if (aiAnswer.isNotBlank()) {
+                                Text("Răspuns Gemini", fontWeight = FontWeight.Bold)
+                                Card {
+                                    Text(
+                                        aiAnswer,
+                                        modifier = Modifier.padding(12.dp),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
+
                             Text(
-                                "Comenzile de analiză funcționează local. Alte funcții vor fi adăugate în etapele următoare.",
+                                "Asistentul trimite comenzile către serverul Gemini. " +
+                                    "Analiza APK se rulează separat din APK Manager.",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -293,7 +336,7 @@ private fun ToolkitScreen() {
 
                 item {
                     Text(
-                        "Instrument pentru analiza și modificarea aplicațiilor proprii sau autorizate.",
+                        "Instrument pentru analiza aplicațiilor proprii sau autorizate.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -307,9 +350,84 @@ private fun SelectionText(value: String) {
     Text(value, style = MaterialTheme.typography.bodySmall)
 }
 
+private fun askAiServer(command: String): String {
+    var currentUrl = URL(AI_SERVER_URL)
+    var method = "POST"
+
+    repeat(5) {
+        val connection = currentUrl.openConnection() as HttpURLConnection
+
+        try {
+            connection.requestMethod = method
+            connection.connectTimeout = 20000
+            connection.readTimeout = 90000
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Accept", "application/json")
+
+            if (method == "POST") {
+                connection.doOutput = true
+                connection.setRequestProperty(
+                    "Content-Type",
+                    "application/json; charset=utf-8"
+                )
+
+                val payload = JSONObject()
+                    .put("command", command)
+                    .toString()
+
+                connection.outputStream.use { output ->
+                    output.write(payload.toByteArray(Charsets.UTF_8))
+                }
+            }
+
+            val code = connection.responseCode
+
+            if (code in 300..399) {
+                val location = connection.getHeaderField("Location")
+                    ?: throw IOException("Serverul a redirecționat fără adresă.")
+                currentUrl = URL(currentUrl, location)
+                method = "GET"
+                return@repeat
+            }
+
+            val stream = if (code in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            }
+
+            val responseText = stream?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() }
+                .orEmpty()
+
+            if (code !in 200..299) {
+                throw IOException("Server HTTP $code: $responseText")
+            }
+
+            val json = JSONObject(responseText)
+
+            if (!json.optBoolean("success", false)) {
+                throw IOException(
+                    json.optString("error", "Serverul AI a returnat o eroare.")
+                )
+            }
+
+            return json.optString("answer")
+                .takeIf { it.isNotBlank() }
+                ?: throw IOException("Gemini nu a trimis un răspuns.")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    throw IOException("Prea multe redirecționări sau răspuns invalid.")
+}
+
 private fun analyzeApk(context: Context, path: String): ApkReport {
     val file = File(path)
-    require(file.exists() && file.length() > 0) { "Fișier APK invalid sau gol." }
+    require(file.exists() && file.length() > 0) {
+        "Fișier APK invalid sau gol."
+    }
 
     val packageInfo = context.packageManager.getPackageArchiveInfo(
         path,
