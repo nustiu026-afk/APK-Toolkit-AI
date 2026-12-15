@@ -1,23 +1,30 @@
+
 package ro.apktoolkit.ai
 
 import android.net.Uri
 import android.os.Bundle
+import android.content.Context
+import android.content.pm.PackageManager
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -26,35 +33,92 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+data class ApkReport(
+    val packageName: String,
+    val version: String,
+    val appName: String,
+    val size: String,
+    val sha256: String,
+    val permissions: List<String>,
+    val dexFiles: List<String>,
+    val nativeLibraries: List<String>,
+    val otherFiles: Int
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ToolkitScreen() {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var selectedName by remember { mutableStateOf("Niciun APK selectat") }
-    var status by remember { mutableStateOf("Pregătit. Selectează un APK pentru analiză.") }
     var savedPath by remember { mutableStateOf("") }
-    var chat by remember { mutableStateOf("") }
-    val logs = remember { mutableStateListOf("APK Toolkit AI pornit.") }
+    var command by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("Selectează un APK pentru analiză.") }
+    var report by remember { mutableStateOf<ApkReport?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    val logs = remember {
+        mutableStateListOf("APK Toolkit AI pornit.")
+    }
+
+    fun analyze() {
+        if (savedPath.isBlank()) {
+            status = "Selectează mai întâi un APK."
+            logs.add(status)
+            return
+        }
+
+        scope.launch {
+            busy = true
+            status = "Analizez APK-ul..."
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    analyzeApk(context, savedPath)
+                }
+                report = result
+                status = "Analiză terminată cu succes."
+                logs.add("Analiză finalizată: ${result.packageName}")
+            } catch (e: Exception) {
+                status = "Eroare: ${e.message}"
+                logs.add(status)
+            } finally {
+                busy = false
+            }
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
+        ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            try {
-                val name = queryDisplayName(context, uri) ?: "aplicatie.apk"
-                val target = File(context.filesDir, "imports").apply { mkdirs() }
-                val out = File(target, name.substringAfterLast('/'))
-                context.contentResolver.openInputStream(uri).use { input ->
-                    requireNotNull(input) { "Nu pot citi fișierul selectat." }
-                    FileOutputStream(out).use { output -> input.copyTo(output) }
+            scope.launch {
+                try {
+                    busy = true
+                    val name = queryDisplayName(context, uri) ?: "aplicatie.apk"
+                    val file = withContext(Dispatchers.IO) {
+                        val folder = File(context.filesDir, "imports")
+                        folder.mkdirs()
+                        val target = File(folder, "imported_${System.currentTimeMillis()}.apk")
+                        context.contentResolver.openInputStream(uri).use { input ->
+                            requireNotNull(input) { "Nu pot citi fișierul." }
+                            FileOutputStream(target).use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                        target
+                    }
+                    selectedName = name
+                    savedPath = file.absolutePath
+                    report = null
+                    status = "APK importat. Apasă Analizează APK."
+                    logs.add("Import reușit: $name (${file.length()} bytes)")
+                } catch (e: Exception) {
+                    status = "Import eșuat: ${e.message}"
+                    logs.add(status)
+                } finally {
+                    busy = false
                 }
-                selectedName = name
-                savedPath = out.absolutePath
-                status = "APK importat în spațiul privat al aplicației."
-                logs.add("Import reușit: $name (${out.length()} bytes)")
-            } catch (e: Exception) {
-                status = "Eroare la import: ${e.message}"
-                logs.add(status)
             }
         }
     }
@@ -66,7 +130,7 @@ private fun ToolkitScreen() {
                     title = {
                         Column {
                             Text("APK TOOLKIT AI", fontWeight = FontWeight.Bold)
-                            Text("Android • proiect starter 0.1.0", style = MaterialTheme.typography.labelSmall)
+                            Text("Analiză APK • versiunea 0.2")
                         }
                     }
                 )
@@ -77,71 +141,160 @@ private fun ToolkitScreen() {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
-                    Card(shape = RoundedCornerShape(20.dp)) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Centrul de lucru", style = MaterialTheme.typography.titleLarge)
-                            Text("Importă un APK, păstrează o copie și pregătește analiza locală.")
-                            Button(onClick = { picker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) },
-                                modifier = Modifier.fillMaxWidth()) {
+                    Card {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("APK Manager", style = MaterialTheme.typography.titleLarge)
+                            Button(
+                                onClick = {
+                                    picker.launch(
+                                        arrayOf(
+                                            "application/vnd.android.package-archive",
+                                            "application/octet-stream"
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !busy
+                            ) {
                                 Text("Selectează APK din telefon")
                             }
-                            Text(selectedName, fontWeight = FontWeight.SemiBold)
-                            if (savedPath.isNotBlank()) Text("Copie internă: ${File(savedPath).length()} bytes", style = MaterialTheme.typography.bodySmall)
-                            Text(status, style = MaterialTheme.typography.bodySmall)
+
+                            Text(selectedName, fontWeight = FontWeight.Bold)
+
+                            Button(
+                                onClick = { analyze() },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = savedPath.isNotBlank() && !busy
+                            ) {
+                                Text("ANALIZEAZĂ APK")
+                            }
+
+                            if (busy) {
+                                CircularProgressIndicator()
+                            }
+
+                            Text(status)
                         }
                     }
                 }
+
                 item {
-                    Text("Module", style = MaterialTheme.typography.titleLarge)
+                    Text("Raport de analiză", style = MaterialTheme.typography.titleLarge)
                 }
-                items(listOf(
-                    "APK Manager" to "Import și organizare APK-uri",
-                    "JADX / Apktool" to "Pregătire pentru decompilare și reconstruire",
-                    "Security Scanner" to "Analiză statică și verificări de permisiuni",
-                    "Mod Lab" to "Teste locale pentru aplicații proprii sau autorizate",
-                    "APK Builder" to "Compilare și semnare prin pipeline cloud",
-                    "AI Assistant" to "Asistent pentru planificare și depanare"
-                )) { module ->
-                    Card {
-                        Column(Modifier.padding(14.dp)) {
-                            Text(module.first, fontWeight = FontWeight.Bold)
-                            Text(module.second, style = MaterialTheme.typography.bodySmall)
-                            Text("Modul în dezvoltare", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
+
+                if (report != null) {
+                    val r = report!!
+                    item {
+                        Card {
+                            Column(
+                                Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Text("Informații aplicație", fontWeight = FontWeight.Bold)
+                                Text("Nume: ${r.appName}")
+                                Text("Pachet: ${r.packageName}")
+                                Text("Versiune: ${r.version}")
+                                Text("Dimensiune: ${r.size}")
+                                Text("SHA-256:")
+                                SelectionText(r.sha256)
+                            }
+                        }
+                    }
+
+                    item {
+                        Card {
+                            Column(
+                                Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("Permisiuni (${r.permissions.size})", fontWeight = FontWeight.Bold)
+                                if (r.permissions.isEmpty()) Text("Nu au fost găsite permisiuni.")
+                                r.permissions.forEach { Text("• $it") }
+                            }
+                        }
+                    }
+
+                    item {
+                        Card {
+                            Column(
+                                Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("Structura APK", fontWeight = FontWeight.Bold)
+                                Text("Fișiere DEX: ${r.dexFiles.size}")
+                                r.dexFiles.forEach { Text("• $it") }
+                                Text("Biblioteci native: ${r.nativeLibraries.size}")
+                                r.nativeLibraries.forEach { Text("• $it") }
+                                Text("Alte fișiere: ${r.otherFiles}")
+                            }
                         }
                     }
                 }
+
                 item {
                     Card {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Text("Asistent AI", style = MaterialTheme.typography.titleLarge)
                             OutlinedTextField(
-                                value = chat, onValueChange = { chat = it },
+                                value = command,
+                                onValueChange = { command = it },
                                 modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Descrie ce vrei să construiești sau să analizezi") }
+                                label = { Text("Scrie o comandă în română") }
                             )
-                            Button(onClick = {
-                                if (chat.isNotBlank()) {
-                                    logs.add("Comandă înregistrată pentru planificare: $chat")
-                                    status = "Comanda a fost salvată local. Conectarea AI/cloud urmează să fie configurată."
-                                    chat = ""
-                                }
-                            }, modifier = Modifier.fillMaxWidth()) { Text("Trimite comanda") }
+                            Button(
+                                onClick = {
+                                    val c = command.trim().lowercase()
+                                    if (c.isBlank()) return@Button
+
+                                    logs.add("Comandă: $c")
+
+                                    if (
+                                        c.contains("analize") ||
+                                        c.contains("scaneaz") ||
+                                        c.contains("verific") ||
+                                        c.contains("raport")
+                                    ) {
+                                        analyze()
+                                    } else {
+                                        status = "Comandă recunoscută, dar funcția nu este încă implementată."
+                                        logs.add(status)
+                                    }
+                                    command = ""
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !busy
+                            ) {
+                                Text("Execută comanda")
+                            }
+                            Text(
+                                "Comenzile de analiză funcționează local. Alte funcții vor fi adăugate în etapele următoare.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
                     }
                 }
+
                 item {
                     Card {
                         Column(Modifier.padding(16.dp)) {
                             Text("Jurnal", style = MaterialTheme.typography.titleLarge)
-                            logs.takeLast(8).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                            logs.takeLast(15).forEach {
+                                Text("• $it", style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
+
                 item {
                     Text(
-                        "Siguranță: instrumentul este pentru aplicații proprii sau testate cu permisiune. Nu falsifică achiziții, licențe, monede pe server și nu ocolește anti-cheat.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.secondary
+                        "Instrument pentru analiza și modificarea aplicațiilor proprii sau autorizate.",
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
             }
@@ -149,13 +302,86 @@ private fun ToolkitScreen() {
     }
 }
 
-private fun queryDisplayName(context: android.content.Context, uri: Uri): String? {
-    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-        ?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) return cursor.getString(index)
+@Composable
+private fun SelectionText(value: String) {
+    Text(value, style = MaterialTheme.typography.bodySmall)
+}
+
+private fun analyzeApk(context: Context, path: String): ApkReport {
+    val file = File(path)
+    require(file.exists() && file.length() > 0) { "Fișier APK invalid sau gol." }
+
+    val packageInfo = context.packageManager.getPackageArchiveInfo(
+        path,
+        PackageManager.GET_PERMISSIONS
+    ) ?: throw IllegalArgumentException("Nu pot citi manifestul APK.")
+
+    val appInfo = packageInfo.applicationInfo
+    appInfo?.sourceDir = path
+    appInfo?.publicSourceDir = path
+
+    val appName = appInfo?.loadLabel(context.packageManager)?.toString()
+        ?: packageInfo.packageName
+
+    val permissions = packageInfo.requestedPermissions
+        ?.toList()
+        ?: emptyList()
+
+    val dex = mutableListOf<String>()
+    val native = mutableListOf<String>()
+    var other = 0
+
+    ZipFile(file).use { zip ->
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+            val name = entries.nextElement().name
+            when {
+                name.matches(Regex("classes(\\d*)\\.dex")) -> dex.add(name)
+                name.startsWith("lib/") && name.endsWith(".so") -> native.add(name)
+                else -> other++
             }
         }
+    }
+
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
+    }
+
+    val hash = digest.digest().joinToString("") {
+        "%02x".format(it)
+    }
+
+    return ApkReport(
+        packageName = packageInfo.packageName,
+        version = packageInfo.versionName ?: "Necunoscută",
+        appName = appName,
+        size = "%.2f MB".format(file.length() / 1024.0 / 1024.0),
+        sha256 = hash,
+        permissions = permissions,
+        dexFiles = dex,
+        nativeLibraries = native,
+        otherFiles = other
+    )
+}
+
+private fun queryDisplayName(context: Context, uri: Uri): String? {
+    context.contentResolver.query(
+        uri,
+        arrayOf(OpenableColumns.DISPLAY_NAME),
+        null,
+        null,
+        null
+    )?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index >= 0) return cursor.getString(index)
+        }
+    }
     return null
 }
