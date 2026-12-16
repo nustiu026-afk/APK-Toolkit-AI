@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -40,6 +41,7 @@ fun ToolkitScreen() {
     var name by remember { mutableStateOf("Niciun APK selectat") }
     var status by remember { mutableStateOf("Selectează un APK.") }
     var files by remember { mutableStateOf<List<String>>(emptyList()) }
+    var report by remember { mutableStateOf<ApkReport?>(null) }
     var busy by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(
@@ -67,6 +69,7 @@ fun ToolkitScreen() {
                     apk = result
                     name = result.name
                     files = emptyList()
+                    report = null
                     status = "APK importat: ${result.length()} bytes"
 
                 } catch (e: Exception) {
@@ -97,10 +100,10 @@ fun ToolkitScreen() {
 
                 item {
                     Text(
-                        "EDITOR APK",
+                        "ANALIZĂ APK",
                         style = MaterialTheme.typography.headlineSmall
                     )
-                    Text("Instrument local pentru APK-uri offline.")
+                    Text("Importă și analizează structura aplicațiilor.")
                 }
 
                 item {
@@ -129,22 +132,22 @@ fun ToolkitScreen() {
 
                             scope.launch {
                                 busy = true
+                                report = null
+                                files = emptyList()
+
                                 try {
-                                    files = withContext(Dispatchers.IO) {
-                                        ZipFile(selected).use { zip ->
-                                            val entries = zip.entries()
-                                            buildList {
-                                                while (entries.hasMoreElements()) {
-                                                    add(entries.nextElement().name)
-                                                }
-                                            }
-                                        }
+                                    val result = withContext(Dispatchers.IO) {
+                                        ApkAnalyzer.analyze(
+                                            selected,
+                                            context.packageManager
+                                        )
                                     }
 
-                                    status = "Analiză terminată: ${files.size} fișiere."
+                                    report = result
+                                    status = "Analiză terminată cu succes."
 
                                 } catch (e: Exception) {
-                                    status = "Eroare: ${e.message}"
+                                    status = "Eroare analiză: ${e.message}"
                                 } finally {
                                     busy = false
                                 }
@@ -165,11 +168,12 @@ fun ToolkitScreen() {
                             scope.launch {
                                 busy = true
                                 try {
-                                    val destination = withContext(Dispatchers.IO) {
+                                    val result = withContext(Dispatchers.IO) {
                                         val folder = File(
                                             context.filesDir,
                                             "extracted/${selected.nameWithoutExtension}"
-                                        )
+                                        ).canonicalFile
+
                                         folder.mkdirs()
 
                                         ZipFile(selected).use { zip ->
@@ -177,7 +181,18 @@ fun ToolkitScreen() {
 
                                             while (entries.hasMoreElements()) {
                                                 val entry = entries.nextElement()
-                                                val output = File(folder, entry.name)
+                                                val output = File(
+                                                    folder,
+                                                    entry.name
+                                                ).canonicalFile
+
+                                                require(
+                                                    output.toPath().startsWith(
+                                                        folder.toPath()
+                                                    )
+                                                ) {
+                                                    "Intrare ZIP nesigură."
+                                                }
 
                                                 if (entry.isDirectory) {
                                                     output.mkdirs()
@@ -196,10 +211,10 @@ fun ToolkitScreen() {
                                         folder
                                     }
 
-                                    status = "Fișiere extrase: ${destination.name}"
+                                    status = "Fișiere extrase în ${result.name}"
 
                                 } catch (e: Exception) {
-                                    status = "Extragere eșuată: ${e.message}"
+                                    status = "Eroare extragere: ${e.message}"
                                 } finally {
                                     busy = false
                                 }
@@ -208,7 +223,7 @@ fun ToolkitScreen() {
                         modifier = Modifier.fillMaxWidth(),
                         enabled = apk != null && !busy
                     ) {
-                        Text("EXTRAGE FIȘIERELE APK")
+                        Text("EXTRAGE FIȘIERELE")
                     }
                 }
 
@@ -219,18 +234,98 @@ fun ToolkitScreen() {
                     Text(status)
                 }
 
+                report?.let { result ->
+                    item {
+                        HorizontalDivider()
+
+                        Text(
+                            "RAPORT APK",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+
+                        Text("Pachet: ${result.packageName}")
+                        Text("Versiune: ${result.versionName}")
+                        Text("Cod versiune: ${result.versionCode}")
+                        Text("Număr fișiere: ${result.fileCount}")
+                    }
+
+                    item {
+                        Text(
+                            "PERMISIUNI (${result.permissions.size})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+
+                    items(result.permissions) { permission ->
+                        Text("• $permission")
+                    }
+
+                    item {
+                        Text(
+                            "ACTIVITĂȚI (${result.activities.size})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+
+                    items(result.activities) { activity ->
+                        Text("• $activity")
+                    }
+
+                    item {
+                        Text(
+                            "SERVICII (${result.services.size})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+
+                    items(result.services) { service ->
+                        Text("• $service")
+                    }
+
+                    item {
+                        Text(
+                            "RECEPTOARE (${result.receivers.size})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+
+                    items(result.receivers) { receiver ->
+                        Text("• $receiver")
+                    }
+
+                    item {
+                        Text(
+                            "PROVIDER-E (${result.providers.size})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+
+                    items(result.providers) { provider ->
+                        Text("• $provider")
+                    }
+
+                    item {
+                        Text(
+                            "INDICII DETECTATE",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    }
+
+                    items(result.findings) { finding ->
+                        Text("• $finding")
+                    }
+                }
+
                 item {
+                    HorizontalDivider()
                     Text(
-                        "CONȚINUT APK (${files.size} fișiere)",
+                        "FIȘIERE APK (${files.size})",
                         style = MaterialTheme.typography.titleLarge
                     )
                 }
 
-                items(files.size) { index ->
-                    Text(
-                        files[index],
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                items(files) { file ->
+                    Text(file, style = MaterialTheme.typography.bodySmall)
                     HorizontalDivider()
                 }
             }
