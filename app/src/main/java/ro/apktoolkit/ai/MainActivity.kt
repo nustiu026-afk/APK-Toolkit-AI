@@ -3,7 +3,6 @@ package ro.apktoolkit.ai
 
 import android.net.Uri
 import android.os.Bundle
-import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -13,25 +12,28 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
-import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { ToolkitScreen() }
+        setContent {
+            ToolkitScreen()
+        }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ToolkitScreen() {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var apk by remember { mutableStateOf<File?>(null) }
@@ -50,7 +52,9 @@ fun ToolkitScreen() {
                     val result = withContext(Dispatchers.IO) {
                         val folder = File(context.filesDir, "imports")
                         folder.mkdirs()
+
                         val file = File(folder, "selected.apk")
+
                         context.contentResolver.openInputStream(uri).use { input ->
                             requireNotNull(input)
                             FileOutputStream(file).use { output ->
@@ -59,10 +63,12 @@ fun ToolkitScreen() {
                         }
                         file
                     }
+
                     apk = result
                     name = result.name
                     files = emptyList()
                     status = "APK importat: ${result.length()} bytes"
+
                 } catch (e: Exception) {
                     status = "Eroare import: ${e.message}"
                 } finally {
@@ -80,6 +86,7 @@ fun ToolkitScreen() {
                 )
             }
         ) { padding ->
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -87,8 +94,12 @@ fun ToolkitScreen() {
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+
                 item {
-                    Text("EDITOR APK", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "EDITOR APK",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
                     Text("Instrument local pentru APK-uri offline.")
                 }
 
@@ -107,6 +118,7 @@ fun ToolkitScreen() {
                     ) {
                         Text("IMPORTĂ APK")
                     }
+
                     Text(name)
                 }
 
@@ -114,6 +126,7 @@ fun ToolkitScreen() {
                     Button(
                         onClick = {
                             val selected = apk ?: return@Button
+
                             scope.launch {
                                 busy = true
                                 try {
@@ -127,7 +140,9 @@ fun ToolkitScreen() {
                                             }
                                         }
                                     }
+
                                     status = "Analiză terminată: ${files.size} fișiere."
+
                                 } catch (e: Exception) {
                                     status = "Eroare: ${e.message}"
                                 } finally {
@@ -146,6 +161,7 @@ fun ToolkitScreen() {
                     Button(
                         onClick = {
                             val selected = apk ?: return@Button
+
                             scope.launch {
                                 busy = true
                                 try {
@@ -158,13 +174,16 @@ fun ToolkitScreen() {
 
                                         ZipFile(selected).use { zip ->
                                             val entries = zip.entries()
+
                                             while (entries.hasMoreElements()) {
                                                 val entry = entries.nextElement()
                                                 val output = File(folder, entry.name)
+
                                                 if (entry.isDirectory) {
                                                     output.mkdirs()
                                                 } else {
                                                     output.parentFile?.mkdirs()
+
                                                     zip.getInputStream(entry).use { input ->
                                                         FileOutputStream(output).use {
                                                             input.copyTo(it)
@@ -173,9 +192,12 @@ fun ToolkitScreen() {
                                                 }
                                             }
                                         }
+
                                         folder
                                     }
-                                    status = "Fișiere extrase în spațiul aplicației: ${destination.name}"
+
+                                    status = "Fișiere extrase: ${destination.name}"
+
                                 } catch (e: Exception) {
                                     status = "Extragere eșuată: ${e.message}"
                                 } finally {
@@ -191,7 +213,9 @@ fun ToolkitScreen() {
                 }
 
                 item {
-                    if (busy) CircularProgressIndicator()
+                    if (busy) {
+                        CircularProgressIndicator()
+                    }
                     Text(status)
                 }
 
@@ -203,7 +227,10 @@ fun ToolkitScreen() {
                 }
 
                 items(files.size) { index ->
-                    Text(files[index], style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        files[index],
+                        style = MaterialTheme.typography.bodySmall
+                    )
                     HorizontalDivider()
                 }
             }
